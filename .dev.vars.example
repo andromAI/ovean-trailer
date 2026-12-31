@@ -1,0 +1,6 @@
+# Copy to .dev.vars for local Wrangler development.
+# Keep real values out of Git.
+UFOLOAD_API_KEY=
+SUPABASE_URL=
+SUPABASE_ANON_KEY=
+MOVEAN_ALLOWED_ORIGINS=https://your-movean-domain.example
