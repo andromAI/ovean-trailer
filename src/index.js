@@ -52,20 +52,30 @@ async function getKinoCheckVideos(type, id, apiKey) {
   target.searchParams.set("language", "en");
   target.searchParams.set("categories", "Trailer,Teaser");
 
-  const headers = {
-    Accept: "application/json",
-    "Content-Type": "application/json",
-  };
-
+  const headers = { Accept: "application/json" };
   if (apiKey) {
     headers["X-Api-Key"] = apiKey;
     headers["X-Api-Host"] = "api.kinocheck.com";
   }
 
   const response = await fetch(target.toString(), { headers });
-  if (!response.ok) return [];
+  if (!response.ok) {
+    return {
+      videos: [],
+      diagnostic: { status: response.status, ok: false, reason: "HTTP_ERROR" },
+    };
+  }
 
-  const payload = await response.json();
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    return {
+      videos: [],
+      diagnostic: { status: response.status, ok: true, reason: "INVALID_JSON" },
+    };
+  }
+
   const rawVideos = [
     ...(Array.isArray(payload.videos) ? payload.videos : []),
     ...(payload.trailer ? [payload.trailer] : []),
@@ -77,12 +87,22 @@ async function getKinoCheckVideos(type, id, apiKey) {
     if (video) unique.set(video.key, video);
   }
 
-  return [...unique.values()].sort((a, b) =>
+  const videos = [...unique.values()].sort((a, b) =>
     rankVideo(b) - rankVideo(a)
     || (b.published_at || "").localeCompare(a.published_at || "")
   );
-}
 
+  return {
+    videos,
+    diagnostic: {
+      status: response.status,
+      ok: true,
+      rawVideoCount: rawVideos.length,
+      normalizedVideoCount: videos.length,
+      responseKeys: Object.keys(payload || {}),
+    },
+  };
+}
 async function getTmdbVideos(type, id, token) {
   const headers = {
     Authorization: `Bearer ${token}`,
@@ -186,11 +206,18 @@ export default {
     try {
       let videos = [];
       let source = "KinoCheck";
+      let kinoDiagnostic = null;
 
       try {
-        videos = await getKinoCheckVideos(type, id, env.KINO_CHECK_API_KEY);
-      } catch {
-        // Continue to TMDB when KinoCheck is unavailable.
+        const kinoResult = await getKinoCheckVideos(type, id, env.KINO_CHECK_API_KEY);
+        videos = kinoResult.videos;
+        kinoDiagnostic = kinoResult.diagnostic;
+      } catch (error) {
+        kinoDiagnostic = {
+          ok: false,
+          reason: "FETCH_EXCEPTION",
+          message: String(error?.message || error).slice(0, 180),
+        };
       }
 
       if (!videos.length) {
@@ -198,7 +225,14 @@ export default {
         videos = await getTmdbVideos(type, id, env.TMDB_READ_ACCESS_TOKEN);
       }
 
-      const output = json(makeResult(videos, source, id, type));
+      const result = makeResult(videos, source, id, type);
+      if (url.searchParams.get("debug") === "1") {
+        result.debug = {
+          kinoCheck: kinoDiagnostic,
+          apiKeyConfigured: Boolean(env.KINO_CHECK_API_KEY),
+        };
+      }
+      const output = json(result);
       await cache.put(cacheKey, output.clone());
       return output;
     } catch {
