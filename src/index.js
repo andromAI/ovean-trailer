@@ -201,10 +201,13 @@ export default {
       return json({ error: "TMDB_TOKEN_NOT_CONFIGURED" }, 503);
     }
 
+    const debugMode = url.searchParams.get("debug") === "1";
     const cache = caches.default;
     const cacheKey = new Request(url.toString(), request);
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
+    if (!debugMode) {
+      const cached = await cache.match(cacheKey);
+      if (cached) return cached;
+    }
 
     try {
       let videos = [];
@@ -236,7 +239,7 @@ export default {
         };
       }
       const output = json(result);
-      await cache.put(cacheKey, output.clone());
+      if (!debugMode) await cache.put(cacheKey, output.clone());
       return output;
     } catch {
       return json({ error: "TRAILER_LOOKUP_FAILED" }, 502);
