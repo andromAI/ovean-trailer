@@ -1,58 +1,66 @@
 # MOVEAN Media Finder Worker
 
-Cloudflare Worker for MOVEAN's YouTube-free video library integration with UFOLOAD.
+Cloudflare Worker that connects MOVEAN to the UFOLOAD video library. YouTube trailer search and playback are disabled.
 
-## Features
+## What it does
 
-- Search the account's UFOLOAD library by the standard MOVEAN/TMDB filename.
-- Import a direct HTTPS video-file URL into UFOLOAD.
-- Initialize direct chunked uploads to UFOLOAD storage and complete them without proxying large files through Cloudflare Workers.
-- Return the UFOLOAD built-in player URL for ready files.
-- Authenticate members with Supabase; restrict import/upload operations using the existing `is_movean_admin()` RPC.
-- No YouTube search, embed, proxy, downloader, or playback fallback.
+- Searches UFOLOAD files by the selected TMDB movie/series ID.
+- Imports a **direct HTTPS video-file URL** into UFOLOAD (link-first workflow).
+- Provides a direct-to-storage, chunked upload fallback when no usable direct file URL exists.
+- Returns the UFOLOAD built-in player URL for ready files.
+- Keeps the UFOLOAD API key on the server; the browser receives only short-lived upload grants.
+- Uses Supabase sessions and the existing `is_movean_admin()` RPC for admin-only operations.
 
-## Required Worker secrets / variables
+A normal webpage URL is not a direct video file URL. The import endpoint accepts public HTTP(S) links that point to actual video files; UFOLOAD also rejects internal/private network addresses. Only import or upload content MOVEAN has permission to host and stream.
 
-Set these in the Worker deployment's secret/variable settings (never commit values):
+## Configuration
 
-- `UFOLOAD_API_KEY` — UFOLOAD developer API key (secret).
-- `SUPABASE_URL` — project URL.
-- `SUPABASE_ANON_KEY` — project publishable/anon key.
-- `MOVEAN_ALLOWED_ORIGINS` — optional comma-separated site origins, e.g. `https://your-movean-domain.example`. If omitted, CORS is permissive, but all protected endpoints still require Supabase authentication.
+### Local development
 
-The worker calls the existing Supabase RPC `is_movean_admin()` for admin-only operations.
+Copy `.dev.vars.example` to `.dev.vars` and fill in the values. Do not commit `.dev.vars`.
 
-## Routes
+### Production Worker
 
-- `GET /api/media/health`
-- `GET /api/media/search?type=movie&id=299534` — authenticated member; searches only your own UFOLOAD library for files beginning with `movean-movie-299534-`.
-- `POST /api/media/import` — admin only. JSON: `{ "url": "https://host.example/trailer.mp4", "title": "Title", "type": "movie", "id": 299534, "rightsConfirmed": true }`. Only direct HTTPS video-file URLs are accepted.
-- `POST /api/media/upload/init` — admin only. JSON: `{ "filename": "trailer.mp4", "size": 123456, "mimeType": "video/mp4", "title": "Title", "type": "movie", "id": 299534, "rightsConfirmed": true }`. Returns a short-lived UFOLOAD upload URL and grant.
-- Upload the file bytes directly to the returned `url?offset=0` using the returned `authorization` header and `chunk_size`; do not send the file through this Worker. Then call `POST /api/media/upload/complete` with `{ "uploadId": "..." }`.
-- `GET /api/media/imports` — admin only; shows import jobs.
+Set these as Worker secrets/variables in the deployment:
 
-All protected routes require `Authorization: Bearer <Supabase access token>`. The import and upload routes additionally require the authenticated user to pass `is_movean_admin()`.
+- `UFOLOAD_API_KEY` — secret UFOLOAD API key.
+- `SUPABASE_URL` — Supabase project URL.
+- `SUPABASE_ANON_KEY` — Supabase publishable/anon key.
+- `MOVEAN_ALLOWED_ORIGINS` — comma-separated allowed site origins, including the production MOVEAN origin. Example: `https://your-movean-domain.example`.
 
-## Library naming
+The Worker checks the Supabase session using `/auth/v1/user`. Admin routes additionally call `is_movean_admin()`. The Supabase anon key is not a service-role key and no service-role key belongs in this Worker.
 
-The Worker creates names like:
+## API routes
 
-`movean-movie-299534-interstellar-import.mp4`
+- `GET /api/media/health` — public health check.
+- `GET /api/media/public/search?type=movie&id=299534` — public list of ready MOVEAN videos for a title; returns only UFOLOAD player URLs.
+- `GET /api/media/search?type=movie&id=299534` — admin-only search of the account library for files named with the standard MOVEAN/TMDB prefix.
+- `GET /api/media/file?id=FILE_ID` — admin-only file metadata and signed playback links.
+- `POST /api/media/import` — admin-only direct-link import. JSON:
+  `{ "url": "https://host.example/video.mp4", "title": "Title", "type": "movie", "id": 299534, "rightsConfirmed": true }`
+- `GET /api/media/imports` — admin-only import job list.
+- `POST /api/media/upload/init` — admin-only upload initialization. JSON:
+  `{ "filename": "video.mp4", "size": 123456, "mimeType": "video/mp4", "title": "Title", "type": "movie", "id": 299534, "rightsConfirmed": true }`
+- `POST /api/media/upload/complete` — admin-only finalization. JSON: `{ "uploadId": "..." }`.
 
-and
+All admin routes require `Authorization: Bearer <Supabase access token>`. The upload-init response includes `url`, `authorization`, `chunk_size`, and `upload_id`. The browser uploads chunks directly to the returned UFOLOAD URL using the returned authorization grant and `?offset=N`; it must not proxy multi-gigabyte file bodies through this Worker. Then call the complete route.
 
-`movean-tv-1399-breaking-bad-upload.mp4`
+## File naming
 
-This makes the library search deterministic and avoids matching the wrong title.
+The Worker uses predictable names so public playback lookup can associate a file with the right TMDB title:
 
-## Playback note
+- `movean-movie-299534-interstellar-import.mp4`
+- `movean-tv-1399-example-series-upload.mp4`
 
-The free UFOLOAD plan supports playback through its built-in player and single-quality HLS. This Worker returns the provider's player page URL, not a direct MP4 URL. Direct download/per-quality URLs are plan-gated by UFOLOAD.
+## Playback
 
-Only import or upload video files that MOVEAN has permission to host and stream. A direct link is not proof of distribution rights.
+The free UFOLOAD plan provides the built-in player and single-quality HLS playback; it does not provide direct MP4 download/per-quality URLs. MOVEAN embeds the UFOLOAD player, not YouTube. The Worker can also return signed HLS playback links for account-side tooling, but the free plan's supported viewing path is the built-in player.
 
 ## Deploy
 
-Build command: `npm install`
-Deploy command: `npm run deploy`
-Root directory: `/`
+The Wrangler entrypoint is `src/index.ts`.
+
+- Install: `npm install`
+- Local Worker: `npm run dev`
+- Deploy: `npm run deploy`
+- Dry run: `npm run check`
