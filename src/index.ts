@@ -37,8 +37,19 @@ function bearer(request: Request): string {
 
 async function requireUser(request: Request, env: Env, admin = false): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const token = bearer(request);
-  if (!token || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
-    return { ok: false, status: 401, error: "AUTH_REQUIRED" };
+  if (!token) {
+    return { ok: false, status: 401, error: "AUTH_REQUIRED: missing Bearer token" };
+  }
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    return {
+      ok: false,
+      status: 503,
+      error: "SUPABASE_AUTH_NOT_CONFIGURED",
+      missing: [
+        ...(!env.SUPABASE_URL ? ["SUPABASE_URL"] : []),
+        ...(!env.SUPABASE_ANON_KEY ? ["SUPABASE_ANON_KEY"] : []),
+      ],
+    };
   }
 
   const base = env.SUPABASE_URL.replace(/\/$/, "");
