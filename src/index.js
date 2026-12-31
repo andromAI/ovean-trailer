@@ -100,6 +100,9 @@ async function getKinoCheckVideos(type, id, apiKey) {
       rawVideoCount: rawVideos.length,
       normalizedVideoCount: videos.length,
       responseKeys: Object.keys(payload || {}),
+      apiError: payload?.error ? String(payload.error).slice(0, 120) : null,
+      apiMessage: payload?.message ? String(payload.message).slice(0, 240) : null,
+      apiPath: payload?.path ? String(payload.path).slice(0, 160) : null,
     },
   };
 }
