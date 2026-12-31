@@ -130,7 +130,8 @@ async function handleSearch(request: Request, env: Env, url: URL): Promise<Respo
 
   const payload = await response.json() as { items?: any[]; total?: number };
   const files = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id)
+    .slice(0, 20);
   const sources = (await Promise.all(files.map(async file => ({
     id: String(file.id),
     name: String(file.name || ""),
@@ -154,7 +155,8 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
   const payload = await response.json() as { items?: any[] };
   const files = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id)
+    .slice(0, 20);
   const sources = (await Promise.all(files.map(async file => ({
     id: String(file.id),
     name: String(file.name || ""),
