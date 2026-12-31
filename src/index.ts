@@ -125,6 +125,28 @@ async function handleSearch(request: Request, env: Env, url: URL): Promise<Respo
   return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, total: sources.length, sources });
 }
 
+async function handlePublicSearch(request: Request, env: Env, url: URL): Promise<Response> {
+  const media = mediaParams(url);
+  if (!media) return reply(request, env, { error: "INVALID_MEDIA_ID" }, 400);
+  const prefix = `movean-${media.type}-${media.id}-`;
+  const response = await ufo(env, `/files?status=ready&q=${encodeURIComponent(prefix)}&limit=100`);
+  if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
+  const payload = await response.json() as { items?: any[] };
+  const sources = (payload.items || [])
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name))
+    .map(file => ({
+      id: String(file.id || ""),
+      name: String(file.name || ""),
+      status: file.status || "ready",
+      durationMs: file.duration_ms || null,
+      size: file.size || null,
+      maxQuality: file.max_quality || null,
+      playerUrl: publicPlayerUrl(file),
+    }))
+    .filter(file => file.id && file.playerUrl);
+  return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, sources });
+}
+
 async function handleFile(request: Request, env: Env, url: URL): Promise<Response> {
   const auth = await requireUser(request, env, true);
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
@@ -240,7 +262,7 @@ export default {
     if (!env.UFOLOAD_API_KEY) return reply(request, env, { error: "UFOLOAD_API_KEY_NOT_CONFIGURED" }, 503);
 
     try {
-      if (url.pathname === "/api/media/search" && request.method === "GET") return await handleSearch(request, env, url);
+      if (url.pathname === "/api/media/search" && request.method === "GET") return await handleSearch(request, env, url);\n      if (url.pathname === "/api/media/public/search" && request.method === "GET") return await handlePublicSearch(request, env, url);
       if (url.pathname === "/api/media/file" && request.method === "GET") return await handleFile(request, env, url);
       if (url.pathname === "/api/media/import" && request.method === "POST") return await handleImport(request, env);
       if (url.pathname === "/api/media/upload/init" && request.method === "POST") return await handleUploadInit(request, env);
