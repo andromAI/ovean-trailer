@@ -108,6 +108,16 @@ function publicPlayerUrl(file: any): string | null {
   return publicId ? `https://iframe.andromedans.live/e/${encodeURIComponent(publicId)}` : null;
 }
 
+async function signedPlaybackUrl(env: Env, fileId: string): Promise<string | null> {
+  const response = await ufo(env, `/files/${encodeURIComponent(fileId)}/links`, {
+    method: "POST",
+    body: JSON.stringify({ ttl: 21600 }),
+  });
+  if (!response.ok) return null;
+  const links = await response.json() as any;
+  return typeof links?.playback === "string" ? links.playback : null;
+}
+
 async function handleSearch(request: Request, env: Env, url: URL): Promise<Response> {
   const auth = await requireUser(request, env, true);
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
@@ -119,19 +129,19 @@ async function handleSearch(request: Request, env: Env, url: URL): Promise<Respo
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
 
   const payload = await response.json() as { items?: any[]; total?: number };
-  const sources = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name))
-    .map(file => ({
-      id: String(file.id || ""),
-      name: String(file.name || ""),
-      publicId: file.public_id || null,
-      status: file.status || "ready",
-      durationMs: file.duration_ms || null,
-      size: file.size || null,
-      maxQuality: file.max_quality || null,
-      playerUrl: publicPlayerUrl(file),
-    }))
-    .filter(file => file.id && file.playerUrl);
+  const files = (payload.items || [])
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+  const sources = (await Promise.all(files.map(async file => ({
+    id: String(file.id),
+    name: String(file.name || ""),
+    publicId: file.public_id || null,
+    status: file.status || "ready",
+    durationMs: file.duration_ms || null,
+    size: file.size || null,
+    maxQuality: file.max_quality || null,
+    playerUrl: publicPlayerUrl(file),
+    playbackUrl: await signedPlaybackUrl(env, String(file.id)),
+  })))).filter(file => file.id && (file.playbackUrl || file.playerUrl));
 
   return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, total: sources.length, sources });
 }
@@ -143,18 +153,18 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
   const response = await ufo(env, `/files?status=ready&q=${encodeURIComponent(prefix)}&limit=100`);
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
   const payload = await response.json() as { items?: any[] };
-  const sources = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name))
-    .map(file => ({
-      id: String(file.id || ""),
-      name: String(file.name || ""),
-      status: file.status || "ready",
-      durationMs: file.duration_ms || null,
-      size: file.size || null,
-      maxQuality: file.max_quality || null,
-      playerUrl: publicPlayerUrl(file),
-    }))
-    .filter(file => file.id && file.playerUrl);
+  const files = (payload.items || [])
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+  const sources = (await Promise.all(files.map(async file => ({
+    id: String(file.id),
+    name: String(file.name || ""),
+    status: file.status || "ready",
+    durationMs: file.duration_ms || null,
+    size: file.size || null,
+    maxQuality: file.max_quality || null,
+    playerUrl: publicPlayerUrl(file),
+    playbackUrl: await signedPlaybackUrl(env, String(file.id)),
+  })))).filter(file => file.id && (file.playbackUrl || file.playerUrl));
   return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, sources });
 }
 
