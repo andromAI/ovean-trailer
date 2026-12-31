@@ -8,11 +8,12 @@ type Env = {
 };
 
 const VIDEO_EXT = /\.(mp4|m4v|webm|mkv|mov|ogv)(?:$|[?#])/i;
+const MAX_FILE_BYTES = 5 * 1024 * 1024 * 1024;
 
 function cors(request: Request, env: Env): Headers {
   const origin = request.headers.get("Origin") || "";
   const allowed = (env.MOVEAN_ALLOWED_ORIGINS || "").split(",").map(x => x.trim()).filter(Boolean);
-  const allowOrigin = !allowed.length ? "*" : (allowed.includes(origin) ? origin : allowed[0]);
+  const allowOrigin = !allowed.length ? "*" : (allowed.includes(origin) ? origin : "null");
   return new Headers({
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -34,7 +35,7 @@ function bearer(request: Request): string {
   return value.startsWith("Bearer ") ? value.slice(7).trim() : "";
 }
 
-async function requireUser(request: Request, env: Env, admin = false): Promise<{ ok: true; email?: string } | { ok: false; status: number; error: string }> {
+async function requireUser(request: Request, env: Env, admin = false): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const token = bearer(request);
   if (!token || !env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
     return { ok: false, status: 401, error: "AUTH_REQUIRED" };
@@ -44,7 +45,6 @@ async function requireUser(request: Request, env: Env, admin = false): Promise<{
   const headers = { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` };
   const userResponse = await fetch(`${base}/auth/v1/user`, { headers });
   if (!userResponse.ok) return { ok: false, status: 401, error: "INVALID_SESSION" };
-  const user = await userResponse.json() as { email?: string };
 
   if (admin) {
     const roleResponse = await fetch(`${base}/rest/v1/rpc/is_movean_admin`, {
@@ -52,11 +52,11 @@ async function requireUser(request: Request, env: Env, admin = false): Promise<{
       headers: { ...headers, "Content-Type": "application/json" },
       body: "{}",
     });
-    if (!roleResponse.ok || await roleResponse.text() !== "true") {
+    if (!roleResponse.ok || (await roleResponse.text()) !== "true") {
       return { ok: false, status: 403, error: "ADMIN_REQUIRED" };
     }
   }
-  return { ok: true, email: user.email };
+  return { ok: true };
 }
 
 async function ufo(env: Env, path: string, init: RequestInit = {}): Promise<Response> {
@@ -72,46 +72,79 @@ async function ufo(env: Env, path: string, init: RequestInit = {}): Promise<Resp
 }
 
 function safeName(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 120);
+  return value.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 100);
 }
 
 function standardName(type: string, id: number, title: string, suffix: string, ext: string): string {
-  const base = safeName(title) || "video";
-  return `movean-${type}-${id}-${base}-${suffix}.${ext.toLowerCase()}`;
+  return `movean-${type}-${id}-${safeName(title) || "video"}-${suffix}.${ext.toLowerCase()}`;
 }
 
 function mediaParams(url: URL): { type: "movie" | "tv"; id: number } | null {
   const type = url.searchParams.get("type");
   const rawId = url.searchParams.get("id") || "";
   const id = Number(rawId);
-  if ((type !== "movie" && type !== "tv") || !/^\\d+$/.test(rawId) || !Number.isSafeInteger(id) || id < 1) return null;
+  if ((type !== "movie" && type !== "tv") || !/^\d+$/.test(rawId) || !Number.isSafeInteger(id) || id < 1) return null;
   return { type, id };
 }
 
+function fileIdParam(url: URL): string | null {
+  const id = url.searchParams.get("fileId") || url.searchParams.get("id") || "";
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(id) ? id : null;
+}
+
+function publicPlayerUrl(file: any): string | null {
+  const publicId = typeof file?.public_id === "string" ? file.public_id : "";
+  return publicId ? `https://iframe.andromedans.live/e/${encodeURIComponent(publicId)}` : null;
+}
+
 async function handleSearch(request: Request, env: Env, url: URL): Promise<Response> {
-  const auth = await requireUser(request, env);
+  const auth = await requireUser(request, env, true);
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
+
   const media = mediaParams(url);
   if (!media) return reply(request, env, { error: "INVALID_MEDIA_ID" }, 400);
-
   const prefix = `movean-${media.type}-${media.id}-`;
   const response = await ufo(env, `/files?status=ready&q=${encodeURIComponent(prefix)}&limit=100`);
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
-  const payload = await response.json() as { items?: Array<{ id: string; name: string; public_id?: string; status?: string; duration_ms?: number; size?: number; max_quality?: string }> };
+
+  const payload = await response.json() as { items?: any[]; total?: number };
   const sources = (payload.items || [])
-    .filter(file => file.name?.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name))
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name))
     .map(file => ({
-      id: file.id,
-      name: file.name,
+      id: String(file.id || ""),
+      name: String(file.name || ""),
       publicId: file.public_id || null,
       status: file.status || "ready",
       durationMs: file.duration_ms || null,
       size: file.size || null,
-      playerUrl: file.public_id ? `https://iframe.andromedans.live/e/${encodeURIComponent(file.public_id)}` : null,
+      maxQuality: file.max_quality || null,
+      playerUrl: publicPlayerUrl(file),
     }))
-    .filter(file => Boolean(file.playerUrl));
+    .filter(file => file.id && file.playerUrl);
 
-  return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, sources });
+  return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, total: sources.length, sources });
+}
+
+async function handleFile(request: Request, env: Env, url: URL): Promise<Response> {
+  const auth = await requireUser(request, env, true);
+  if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
+  const id = fileIdParam(url);
+  if (!id) return reply(request, env, { error: "INVALID_FILE_ID" }, 400);
+
+  const response = await ufo(env, `/files/${encodeURIComponent(id)}`);
+  const result = await response.json().catch(() => ({})) as any;
+  if (!response.ok) return reply(request, env, { error: "UFOLOAD_FILE_LOOKUP_FAILED", upstreamStatus: response.status }, response.status === 404 ? 404 : 502);
+  const file = result.file || result;
+  const links = result.links || {};
+  return reply(request, env, {
+    file,
+    status: file.status || "unknown",
+    playerUrl: publicPlayerUrl(file),
+    playbackUrl: links.playback || null,
+    posterUrl: links.poster || null,
+    expiresAt: links.expires_at || null,
+    playbackMode: "ufoload-player",
+  });
 }
 
 async function handleImport(request: Request, env: Env): Promise<Response> {
@@ -131,6 +164,9 @@ async function handleImport(request: Request, env: Env): Promise<Response> {
   if (source.protocol !== "https:" || !VIDEO_EXT.test(source.pathname)) {
     return reply(request, env, { error: "DIRECT_VIDEO_URL_REQUIRED", message: "Use a direct HTTPS video file URL (MP4, WebM, MKV, MOV or OGV)." }, 400);
   }
+  if (["youtube.com", "www.youtube.com", "youtu.be", "youtube-nocookie.com"].includes(source.hostname.toLowerCase())) {
+    return reply(request, env, { error: "YOUTUBE_SOURCE_NOT_SUPPORTED" }, 400);
+  }
 
   const name = standardName(type, id, body.title, "import", source.pathname.split(".").pop() || "mp4");
   const response = await ufo(env, "/files/import", {
@@ -138,8 +174,8 @@ async function handleImport(request: Request, env: Env): Promise<Response> {
     body: JSON.stringify({ url: source.toString(), name }),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) return reply(request, env, { error: "UFOLOAD_IMPORT_FAILED", upstreamStatus: response.status, details: result }, response.status === 401 ? 502 : 400);
-  return reply(request, env, { accepted: true, provider: "UFOLOAD", name, result }, 202);
+  if (!response.ok) return reply(request, env, { error: "UFOLOAD_IMPORT_FAILED", upstreamStatus: response.status, details: result }, 502);
+  return reply(request, env, { accepted: true, provider: "UFOLOAD", name, import: (result as any).import || result }, 202);
 }
 
 async function handleUploadInit(request: Request, env: Env): Promise<Response> {
@@ -154,8 +190,8 @@ async function handleUploadInit(request: Request, env: Env): Promise<Response> {
   if ((type !== "movie" && type !== "tv") || !Number.isSafeInteger(id) || id < 1 || !body.title?.trim()) {
     return reply(request, env, { error: "INVALID_MEDIA_DETAILS" }, 400);
   }
-  if (!Number.isSafeInteger(size) || size < 1 || size > 5 * 1024 * 1024 * 1024) {
-    return reply(request, env, { error: "FILE_SIZE_LIMIT", maxBytes: 5 * 1024 * 1024 * 1024 }, 413);
+  if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE_BYTES) {
+    return reply(request, env, { error: "FILE_SIZE_LIMIT", maxBytes: MAX_FILE_BYTES }, 413);
   }
   const ext = (body.filename || "").split(".").pop()?.toLowerCase() || "";
   if (!["mp4", "m4v", "webm", "mkv", "mov", "ogv"].includes(ext)) {
@@ -169,7 +205,7 @@ async function handleUploadInit(request: Request, env: Env): Promise<Response> {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_UPLOAD_INIT_FAILED", upstreamStatus: response.status, details: result }, 502);
-  return reply(request, env, { ...result, filename }, 201);
+  return reply(request, env, { ...(result as any), filename }, 201);
 }
 
 async function handleUploadComplete(request: Request, env: Env): Promise<Response> {
@@ -177,10 +213,12 @@ async function handleUploadComplete(request: Request, env: Env): Promise<Respons
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
   const body = await request.json() as { uploadId?: string };
   if (!body.uploadId || !/^[a-zA-Z0-9_-]{4,128}$/.test(body.uploadId)) return reply(request, env, { error: "INVALID_UPLOAD_ID" }, 400);
+
   const response = await ufo(env, `/files/uploads/${encodeURIComponent(body.uploadId)}/complete`, { method: "POST", body: JSON.stringify({}) });
-  const result = await response.json().catch(() => ({}));
+  const result = await response.json().catch(() => ({})) as any;
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_UPLOAD_COMPLETE_FAILED", upstreamStatus: response.status, details: result }, 502);
-  return reply(request, env, { completed: true, result }, 200);
+  const file = result.file || result;
+  return reply(request, env, { completed: true, duplicate: Boolean(result.duplicate), file, playerUrl: publicPlayerUrl(file) }, 200);
 }
 
 async function handleImports(request: Request, env: Env): Promise<Response> {
@@ -203,6 +241,7 @@ export default {
 
     try {
       if (url.pathname === "/api/media/search" && request.method === "GET") return await handleSearch(request, env, url);
+      if (url.pathname === "/api/media/file" && request.method === "GET") return await handleFile(request, env, url);
       if (url.pathname === "/api/media/import" && request.method === "POST") return await handleImport(request, env);
       if (url.pathname === "/api/media/upload/init" && request.method === "POST") return await handleUploadInit(request, env);
       if (url.pathname === "/api/media/upload/complete" && request.method === "POST") return await handleUploadComplete(request, env);
