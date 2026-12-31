@@ -186,9 +186,11 @@ async function handleImport(request: Request, env: Env): Promise<Response> {
   if (source.protocol !== "https:" || !VIDEO_EXT.test(source.pathname)) {
     return reply(request, env, { error: "DIRECT_VIDEO_URL_REQUIRED", message: "Use a direct HTTPS video file URL (MP4, WebM, MKV, MOV or OGV)." }, 400);
   }
-  if (["youtube.com", "www.youtube.com", "youtu.be", "youtube-nocookie.com"].includes(source.hostname.toLowerCase())) {
-    return reply(request, env, { error: "YOUTUBE_SOURCE_NOT_SUPPORTED" }, 400);
-  }
+  const host = source.hostname.toLowerCase();
+  const isYoutubeHost = host === "youtube.com" || host.endsWith(".youtube.com") ||
+    host === "youtu.be" || host === "youtube-nocookie.com" || host.endsWith(".youtube-nocookie.com") ||
+    host === "googlevideo.com" || host.endsWith(".googlevideo.com");
+  if (isYoutubeHost) return reply(request, env, { error: "YOUTUBE_SOURCE_NOT_SUPPORTED" }, 400);
 
   const name = standardName(type, id, body.title, "import", source.pathname.split(".").pop() || "mp4");
   const response = await ufo(env, "/files/import", {
