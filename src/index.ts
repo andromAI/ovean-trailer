@@ -35,7 +35,7 @@ function bearer(request: Request): string {
   return value.startsWith("Bearer ") ? value.slice(7).trim() : "";
 }
 
-async function requireUser(request: Request, env: Env, admin = false): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+async function requireUser(request: Request, env: Env, admin = false): Promise<{ ok: true } | { ok: false; status: number; error: string; missing?: string[] }> {
   const token = bearer(request);
   if (!token) {
     return { ok: false, status: 401, error: "AUTH_REQUIRED: missing Bearer token" };
