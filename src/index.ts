@@ -264,7 +264,8 @@ export default {
     if (!env.UFOLOAD_API_KEY) return reply(request, env, { error: "UFOLOAD_API_KEY_NOT_CONFIGURED" }, 503);
 
     try {
-      if (url.pathname === "/api/media/search" && request.method === "GET") return await handleSearch(request, env, url);\n      if (url.pathname === "/api/media/public/search" && request.method === "GET") return await handlePublicSearch(request, env, url);
+      if (url.pathname === "/api/media/search" && request.method === "GET") return await handleSearch(request, env, url);
+      if (url.pathname === "/api/media/public/search" && request.method === "GET") return await handlePublicSearch(request, env, url);
       if (url.pathname === "/api/media/file" && request.method === "GET") return await handleFile(request, env, url);
       if (url.pathname === "/api/media/import" && request.method === "POST") return await handleImport(request, env);
       if (url.pathname === "/api/media/upload/init" && request.method === "POST") return await handleUploadInit(request, env);
