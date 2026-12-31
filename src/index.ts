@@ -17,7 +17,7 @@ function cors(request: Request, env: Env): Headers {
   return new Headers({
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Movean-Filename, X-Movean-Title, X-Movean-Type, X-Movean-Id, X-Movean-Size, X-Movean-Rights-Confirmed",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   });
@@ -213,6 +213,54 @@ async function handleImport(request: Request, env: Env): Promise<Response> {
   return reply(request, env, { accepted: true, provider: "UFOLOAD", name, import: (result as any).import || result }, 202);
 }
 
+async function handleDirectUpload(request: Request, env: Env): Promise<Response> {
+  const auth = await requireUser(request, env, true);
+  if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
+
+  const type = request.headers.get("X-Movean-Type") || "";
+  const id = Number(request.headers.get("X-Movean-Id") || "");
+  const title = request.headers.get("X-Movean-Title") || "";
+  const originalName = request.headers.get("X-Movean-Filename") || "video.mp4";
+  const size = Number(request.headers.get("X-Movean-Size") || request.headers.get("Content-Length") || "0");
+  if (request.headers.get("X-Movean-Rights-Confirmed") !== "true") {
+    return reply(request, env, { error: "RIGHTS_CONFIRMATION_REQUIRED" }, 400);
+  }
+  if ((type !== "movie" && type !== "tv") || !Number.isSafeInteger(id) || id < 1 || !title.trim()) {
+    return reply(request, env, { error: "INVALID_MEDIA_DETAILS" }, 400);
+  }
+  if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE_BYTES) {
+    return reply(request, env, { error: "FILE_SIZE_LIMIT", maxBytes: MAX_FILE_BYTES }, 413);
+  }
+  const ext = originalName.split(".").pop()?.toLowerCase() || "";
+  if (ext !== "mp4") return reply(request, env, { error: "MP4_REQUIRED" }, 400);
+  if (!request.body) return reply(request, env, { error: "UPLOAD_BODY_MISSING" }, 400);
+
+  const filename = standardName(type, id, title, "upload", "mp4");
+  const response = await ufo(env, "/files?folder_id=root", {
+    method: "POST",
+    headers: {
+      "X-File-Name": encodeURIComponent(filename),
+      "Content-Type": "application/octet-stream",
+    },
+    body: request.body,
+  });
+  const result = await response.json().catch(() => ({})) as any;
+  if (!response.ok) {
+    return reply(request, env, {
+      error: "UFOLOAD_UPLOAD_FAILED",
+      upstreamStatus: response.status,
+      details: result,
+    }, 502);
+  }
+  const file = result.file || result;
+  return reply(request, env, {
+    uploaded: true,
+    duplicate: Boolean(result.duplicate),
+    file,
+    playerUrl: publicPlayerUrl(file),
+  }, response.status === 200 ? 200 : 201);
+}
+
 async function handleUploadInit(request: Request, env: Env): Promise<Response> {
   const auth = await requireUser(request, env, true);
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
@@ -279,6 +327,7 @@ export default {
       if (url.pathname === "/api/media/public/search" && request.method === "GET") return await handlePublicSearch(request, env, url);
       if (url.pathname === "/api/media/file" && request.method === "GET") return await handleFile(request, env, url);
       if (url.pathname === "/api/media/import" && request.method === "POST") return await handleImport(request, env);
+      if (url.pathname === "/api/media/upload" && request.method === "POST") return await handleDirectUpload(request, env);
       if (url.pathname === "/api/media/upload/init" && request.method === "POST") return await handleUploadInit(request, env);
       if (url.pathname === "/api/media/upload/complete" && request.method === "POST") return await handleUploadComplete(request, env);
       if (url.pathname === "/api/media/imports" && request.method === "GET") return await handleImports(request, env);
