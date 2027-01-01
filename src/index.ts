@@ -385,7 +385,7 @@ async function handleUploadInit(request: Request, env: Env): Promise<Response> {
     body: JSON.stringify({ filename, size, mime_type: body.mimeType || "application/octet-stream", folder_id: "root" }),
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) return reply(request, env, { error: "UFOLOAD_UPLOAD_INIT_FAILED", upstreamStatus: response.status, details: result }, 502);
+  if (!response.ok) return reply(request, env, { error: "UFOLOAD_UPLOAD_INIT_FAILED", upstreamStatus: response.status, details: result }, response.status);
   return reply(request, env, { ...(result as any), filename }, 201);
 }
 
