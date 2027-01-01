@@ -229,7 +229,7 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
   let payload = await response.json() as { items?: any[] };
   let files = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && !/-trailer\\./i.test(file.name) && file.id);
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && !file.name.toLowerCase().includes('-trailer.') && file.id);
   // Some UFOLOAD search configurations ignore the q parameter. Fall back
   // to a bounded folder listing and apply the same strict filename match.
   if (!files.length) {
@@ -237,7 +237,7 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
     if (!response.ok) return reply(request, env, { error: "UFOLOAD_LIBRARY_SCAN_FAILED", upstreamStatus: response.status }, 502);
     payload = await response.json() as { items?: any[] };
     files = (payload.items || [])
-      .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && !/-trailer\\./i.test(file.name) && file.id);
+      .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && !file.name.toLowerCase().includes('-trailer.') && file.id);
   }
   const sources = files
     .sort((a, b) => Number(b.status === "ready") - Number(a.status === "ready"))
