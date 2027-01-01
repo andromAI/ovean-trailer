@@ -124,7 +124,9 @@ async function handleTmdbImageProxy(request: Request, env: Env, url: URL, ctx: E
   const rawPath = url.searchParams.get("path") || "";
   const size = url.searchParams.get("size") || "w500";
   const allowedSizes = new Set(["w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "original", "h632"]);
-  if (!/^\\/[a-zA-Z0-9_./-]+$/.test(rawPath) || rawPath.includes("..") || !allowedSizes.has(size)) {
+  const safePathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./-";
+  const validPath = rawPath.startsWith("/") && [...rawPath].every((char) => safePathChars.includes(char));
+  if (!validPath || rawPath.includes("..") || !allowedSizes.has(size)) {
     return reply(request, env, { error: "INVALID_TMDB_IMAGE_PATH" }, 400);
   }
 
