@@ -5,6 +5,7 @@ type Env = {
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;
   MOVEAN_ALLOWED_ORIGINS?: string;
+  TMDB_API_KEY?: string;
 };
 
 const VIDEO_EXT = /\.(mp4|m4v|webm|mkv|mov|ogv)(?:$|[?#])/i;
@@ -116,6 +117,27 @@ async function signedPlaybackUrl(env: Env, fileId: string): Promise<string | nul
   if (!response.ok) return null;
   const links = await response.json() as any;
   return typeof links?.playback === "string" ? links.playback : null;
+}
+
+
+async function handleTmdbProxy(request: Request, env: Env, url: URL): Promise<Response> {
+  if (!env.TMDB_API_KEY) return reply(request, env, { error: "TMDB_PROXY_NOT_CONFIGURED", message: "Add TMDB_API_KEY as a Worker secret." }, 503);
+  const path = url.searchParams.get("path") || "";
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("..") || path.length > 1800) {
+    return reply(request, env, { error: "INVALID_TMDB_PATH" }, 400);
+  }
+  const upstreamUrl = new URL("https://api.themoviedb.org/3" + path);
+  const response = await fetch(upstreamUrl.toString(), {
+    method: "GET",
+    headers: { Authorization: `Bearer ${env.TMDB_API_KEY}`, Accept: "application/json" },
+    signal: AbortSignal.timeout(15000),
+  });
+  const body = await response.text();
+  const headers = cors(request, env);
+  headers.set("Content-Type", response.headers.get("Content-Type") || "application/json; charset=utf-8");
+  headers.set("Cache-Control", response.ok ? "public, max-age=300, s-maxage=900" : "no-store");
+  headers.set("X-MOVEAN-TMDB-STATUS", String(response.status));
+  return new Response(body, { status: response.status, headers });
 }
 
 async function handleSearch(request: Request, env: Env, url: URL): Promise<Response> {
@@ -332,6 +354,7 @@ export default {
     if (url.pathname === "/api/media/health" && request.method === "GET") {
       return reply(request, env, { ok: true, service: "MOVEAN Media Finder", provider: "UFOLOAD", youtubePlayback: false });
     }
+    if (url.pathname === "/api/tmdb" && request.method === "GET") return await handleTmdbProxy(request, env, url);
     if (!env.UFOLOAD_API_KEY) return reply(request, env, { error: "UFOLOAD_API_KEY_NOT_CONFIGURED" }, 503);
 
     try {
