@@ -18,7 +18,7 @@ function cors(request: Request, env: Env): Headers {
   return new Headers({
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Movean-Filename, X-Movean-Title, X-Movean-Type, X-Movean-Id, X-Movean-Size, X-Movean-Rights-Confirmed",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Movean-Filename, X-Movean-Kind, X-Movean-Title, X-Movean-Type, X-Movean-Id, X-Movean-Size, X-Movean-Rights-Confirmed",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
   });
