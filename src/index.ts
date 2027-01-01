@@ -74,6 +74,9 @@ async function requireUser(request: Request, env: Env, admin = false): Promise<{
 async function ufo(env: Env, path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${BASE}${path}`, {
     ...init,
+    // Public GET lookups should fail promptly instead of leaving trailer UI
+    // in an endless loading state. Upload/import POSTs keep their own lifecycle.
+    signal: init.signal || (init.method && init.method !== "GET" ? undefined : AbortSignal.timeout(6500)),
     headers: {
       Authorization: `Bearer ${env.UFOLOAD_API_KEY}`,
       Accept: "application/json",
