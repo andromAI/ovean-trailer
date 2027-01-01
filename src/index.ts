@@ -120,6 +120,25 @@ async function signedPlaybackUrl(env: Env, fileId: string): Promise<string | nul
 }
 
 
+async function handleTmdbImageProxy(request: Request, env: Env, url: URL): Promise<Response> {
+  const rawPath = url.searchParams.get("path") || "";
+  const size = url.searchParams.get("size") || "w500";
+  const allowedSizes = new Set(["w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "original", "h632"]);
+  if (!/^\\/[a-zA-Z0-9_./-]+$/.test(rawPath) || rawPath.includes("..") || !allowedSizes.has(size)) {
+    return reply(request, env, { error: "INVALID_TMDB_IMAGE_PATH" }, 400);
+  }
+  const upstream = await fetch("https://image.tmdb.org/t/p/" + size + rawPath, {
+    headers: { Accept: "image/avif,image/webp,image/*,*/*;q=0.8" },
+    cf: { cacheTtl: 86400, cacheEverything: true },
+  });
+  if (!upstream.ok) return reply(request, env, { error: "TMDB_IMAGE_UPSTREAM_ERROR", upstreamStatus: upstream.status }, upstream.status === 404 ? 404 : 502);
+  const headers = cors(request, env);
+  headers.set("Content-Type", upstream.headers.get("Content-Type") || "image/jpeg");
+  headers.set("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");
+  headers.set("X-Content-Type-Options", "nosniff");
+  return new Response(upstream.body, { status: 200, headers });
+}
+
 async function handleTmdbProxy(request: Request, env: Env, url: URL): Promise<Response> {
   if (!env.TMDB_API_KEY) return reply(request, env, { error: "TMDB_PROXY_NOT_CONFIGURED", message: "Add TMDB_API_KEY as a Worker secret." }, 503);
   const path = url.searchParams.get("path") || "";
@@ -355,6 +374,7 @@ export default {
       return reply(request, env, { ok: true, service: "MOVEAN Media Finder", provider: "UFOLOAD", youtubePlayback: false });
     }
     if (url.pathname === "/api/tmdb" && request.method === "GET") return await handleTmdbProxy(request, env, url);
+    if (url.pathname === "/api/tmdb-image" && request.method === "GET") return await handleTmdbImageProxy(request, env, url);
     if (!env.UFOLOAD_API_KEY) return reply(request, env, { error: "UFOLOAD_API_KEY_NOT_CONFIGURED" }, 503);
 
     try {
