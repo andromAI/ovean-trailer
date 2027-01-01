@@ -225,7 +225,10 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
   const files = (payload.items || [])
     .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id)
     .slice(0, 20);
-  const sources = (await Promise.all(files.map(async file => ({
+  // Public trailer discovery stays lightweight: the UFOLOAD player URL
+  // is immediately usable. Signing every result adds multiple upstream
+  // round trips and can leave the UI waiting without improving the embed.
+  const sources = files.slice(0, 8).map(file => ({
     id: String(file.id),
     name: String(file.name || ""),
     status: file.status || "ready",
@@ -233,8 +236,8 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
     size: file.size || null,
     maxQuality: file.max_quality || null,
     playerUrl: publicPlayerUrl(file),
-    playbackUrl: await signedPlaybackUrl(env, String(file.id)),
-  })))).filter(file => file.id && (file.playbackUrl || file.playerUrl));
+    playbackUrl: null,
+  })).filter(file => file.id && file.playerUrl);
   return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, sources });
 }
 
