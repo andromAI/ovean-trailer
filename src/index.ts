@@ -229,7 +229,7 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
   let payload = await response.json() as { items?: any[] };
   let files = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && !/-trailer\\./i.test(file.name) && file.id);
   // Some UFOLOAD search configurations ignore the q parameter. Fall back
   // to a bounded folder listing and apply the same strict filename match.
   if (!files.length) {
@@ -318,6 +318,7 @@ async function handleDirectUpload(request: Request, env: Env): Promise<Response>
   const id = Number(request.headers.get("X-Movean-Id") || "");
   const title = request.headers.get("X-Movean-Title") || "";
   const originalName = request.headers.get("X-Movean-Filename") || "video.mp4";
+  const uploadKind = request.headers.get("X-Movean-Kind") === "trailer" ? "trailer" : "upload";
   const size = Number(request.headers.get("X-Movean-Size") || request.headers.get("Content-Length") || "0");
   if (request.headers.get("X-Movean-Rights-Confirmed") !== "true") {
     return reply(request, env, { error: "RIGHTS_CONFIRMATION_REQUIRED" }, 400);
@@ -332,7 +333,7 @@ async function handleDirectUpload(request: Request, env: Env): Promise<Response>
   if (ext !== "mp4") return reply(request, env, { error: "MP4_REQUIRED" }, 400);
   if (!request.body) return reply(request, env, { error: "UPLOAD_BODY_MISSING" }, 400);
 
-  const filename = standardName(type, id, title, "upload", "mp4");
+  const filename = standardName(type, id, title, uploadKind, "mp4");
   const response = await ufo(env, "/files?folder_id=root", {
     method: "POST",
     headers: {
