@@ -222,26 +222,37 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
   const media = mediaParams(url);
   if (!media) return reply(request, env, { error: "INVALID_MEDIA_ID" }, 400);
   const prefix = `movean-${media.type}-${media.id}-`;
-  const response = await ufo(env, `/files?status=ready&q=${encodeURIComponent(prefix)}&limit=100`);
+  // Search by the exact MOVEAN title prefix without a ready-only filter.
+  // UFOLOAD can temporarily report an uploaded file as processing, and a
+  // ready-only search incorrectly made existing uploads look absent.
+  let response = await ufo(env, `/files?q=${encodeURIComponent(prefix)}&limit=100`);
   if (!response.ok) return reply(request, env, { error: "UFOLOAD_SEARCH_FAILED", upstreamStatus: response.status }, 502);
-  const payload = await response.json() as { items?: any[] };
-  const files = (payload.items || [])
-    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id)
-    .slice(0, 20);
-  // Public trailer discovery stays lightweight: the UFOLOAD player URL
-  // is immediately usable. Signing every result adds multiple upstream
-  // round trips and can leave the UI waiting without improving the embed.
-  const sources = files.slice(0, 8).map(file => ({
-    id: String(file.id),
-    name: String(file.name || ""),
-    status: file.status || "ready",
-    durationMs: file.duration_ms || null,
-    size: file.size || null,
-    maxQuality: file.max_quality || null,
-    playerUrl: publicPlayerUrl(file),
-    playbackUrl: null,
-  })).filter(file => file.id && file.playerUrl);
-  return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, sources });
+  let payload = await response.json() as { items?: any[] };
+  let files = (payload.items || [])
+    .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+  // Some UFOLOAD search configurations ignore the q parameter. Fall back
+  // to a bounded folder listing and apply the same strict filename match.
+  if (!files.length) {
+    response = await ufo(env, "/files?limit=100");
+    if (!response.ok) return reply(request, env, { error: "UFOLOAD_LIBRARY_SCAN_FAILED", upstreamStatus: response.status }, 502);
+    payload = await response.json() as { items?: any[] };
+    files = (payload.items || [])
+      .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+  }
+  const sources = files
+    .sort((a, b) => Number(b.status === "ready") - Number(a.status === "ready"))
+    .slice(0, 8)
+    .map(file => ({
+      id: String(file.id),
+      name: String(file.name || ""),
+      status: file.status || "unknown",
+      durationMs: file.duration_ms || null,
+      size: file.size || null,
+      maxQuality: file.max_quality || null,
+      playerUrl: publicPlayerUrl(file),
+      playbackUrl: null,
+    })).filter(file => file.id && file.playerUrl);
+  return reply(request, env, { found: sources.length > 0, provider: "UFOLOAD", media, total: sources.length, sources });
 }
 
 async function handleFile(request: Request, env: Env, url: URL): Promise<Response> {
