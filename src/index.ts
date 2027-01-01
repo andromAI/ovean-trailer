@@ -17,7 +17,7 @@ function cors(request: Request, env: Env): Headers {
   const allowOrigin = !allowed.length ? "*" : (allowed.includes(origin) ? origin : "null");
   return new Headers({
     "Access-Control-Allow-Origin": allowOrigin,
-    "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
     "Access-Control-Allow-Headers": "Authorization, Content-Type, X-Movean-Filename, X-Movean-Kind, X-Movean-Title, X-Movean-Type, X-Movean-Id, X-Movean-Size, X-Movean-Rights-Confirmed",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin",
@@ -389,40 +389,20 @@ async function handleUploadInit(request: Request, env: Env): Promise<Response> {
   return reply(request, env, { ...(result as any), filename }, 201);
 }
 
-async function handleUploadPart(request: Request, env: Env, uploadId: string, partNumber: number): Promise<Response> {
-  const auth = await requireUser(request, env, true);
-  if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
-  if (!/^[a-zA-Z0-9_-]{4,128}$/.test(uploadId) || !Number.isSafeInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
-    return reply(request, env, { error: 'INVALID_UPLOAD_PART' }, 400);
-  }
-  if (!request.body) return reply(request, env, { error: 'UPLOAD_PART_BODY_MISSING' }, 400);
-  const response = await ufo(env, `/files/uploads/${encodeURIComponent(uploadId)}/parts/${partNumber}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/octet-stream' },
-    body: request.body,
-  });
-  const result = await response.json().catch(() => ({}));
-  if (!response.ok) return reply(request, env, { error: 'UFOLOAD_UPLOAD_PART_FAILED', upstreamStatus: response.status, details: result }, response.status);
-  return reply(request, env, { uploaded: true, partNumber, result }, 200);
-}
-
 async function handleUploadComplete(request: Request, env: Env): Promise<Response> {
   const auth = await requireUser(request, env, true);
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
-  const body = await request.json() as { uploadId?: string; partCount?: number };
-  if (!body.uploadId || !/^[a-zA-Z0-9_-]{4,128}$/.test(body.uploadId) || !Number.isSafeInteger(body.partCount) || Number(body.partCount) < 1 || Number(body.partCount) > 10000) {
-    return reply(request, env, { error: 'INVALID_UPLOAD_COMPLETION' }, 400);
-  }
+  const body = await request.json() as { uploadId?: string };
+  if (!body.uploadId || !/^[a-zA-Z0-9_-]{4,128}$/.test(body.uploadId)) return reply(request, env, { error: 'INVALID_UPLOAD_ID' }, 400);
   const response = await ufo(env, `/files/uploads/${encodeURIComponent(body.uploadId)}/complete`, {
     method: 'POST',
-    body: JSON.stringify({ part_count: body.partCount }),
+    body: JSON.stringify({}),
   });
   const result = await response.json().catch(() => ({})) as any;
   if (!response.ok) return reply(request, env, { error: 'UFOLOAD_UPLOAD_COMPLETE_FAILED', upstreamStatus: response.status, details: result }, response.status);
   const file = result.file || result;
   return reply(request, env, { completed: true, duplicate: Boolean(result.duplicate), file, playerUrl: publicPlayerUrl(file) }, 200);
 }
-
 async function handleImports(request: Request, env: Env): Promise<Response> {
   const auth = await requireUser(request, env, true);
   if (!auth.ok) return reply(request, env, { error: auth.error }, auth.status);
@@ -451,11 +431,6 @@ export default {
       if (url.pathname === "/api/media/upload" && request.method === "POST") return await handleDirectUpload(request, env);
       if (url.pathname === "/api/media/upload/init" && request.method === "POST") return await handleUploadInit(request, env);
       if (url.pathname === "/api/media/upload/complete" && request.method === "POST") return await handleUploadComplete(request, env);
-      const uploadPartMatch = url.pathname.match(/^\/api\/media\/upload\/([a-zA-Z0-9_-]{4,128})\/part$/);
-      if (uploadPartMatch && request.method === "PUT") {
-        const partNumber = Number(url.searchParams.get("partNumber") || "");
-        return await handleUploadPart(request, env, uploadPartMatch[1], partNumber);
-      }
       if (url.pathname === "/api/media/imports" && request.method === "GET") return await handleImports(request, env);
       if (url.pathname === "/api/trailer" || url.pathname === "/trailer") {
         return reply(request, env, { error: "YOUTUBE_TRAILER_API_DISABLED", message: "MOVEAN uses its own licensed media library now." }, 410);
