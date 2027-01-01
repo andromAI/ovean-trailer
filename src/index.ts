@@ -237,7 +237,7 @@ async function handlePublicSearch(request: Request, env: Env, url: URL): Promise
     if (!response.ok) return reply(request, env, { error: "UFOLOAD_LIBRARY_SCAN_FAILED", upstreamStatus: response.status }, 502);
     payload = await response.json() as { items?: any[] };
     files = (payload.items || [])
-      .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && file.id);
+      .filter(file => typeof file?.name === "string" && file.name.toLowerCase().startsWith(prefix) && VIDEO_EXT.test(file.name) && !/-trailer\\./i.test(file.name) && file.id);
   }
   const sources = files
     .sort((a, b) => Number(b.status === "ready") - Number(a.status === "ready"))
