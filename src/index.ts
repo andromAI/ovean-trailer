@@ -416,7 +416,7 @@ export default {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request, env) });
     if (url.pathname === "/api/media/health" && request.method === "GET") {
-      return reply(request, env, { ok: true, service: "MOVEAN Media Finder", provider: "UFOLOAD", youtubePlayback: false });
+      return reply(request, env, { ok: true, service: "MOVEAN Media Finder", providers: ["TMDB YouTube trailers", "UFOLOAD uploads"], youtubePlayback: true });
     }
     if (url.pathname === "/api/tmdb" && request.method === "GET") return await handleTmdbProxy(request, env, url);
     if (url.pathname === "/api/tmdb-image" && request.method === "GET") return await handleTmdbImageProxy(request, env, url, ctx);
