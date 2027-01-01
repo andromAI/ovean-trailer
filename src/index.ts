@@ -146,7 +146,7 @@ async function handleTmdbImageProxy(request: Request, env: Env, url: URL, ctx: E
   const upstream = await fetch("https://image.tmdb.org/t/p/" + size + rawPath, {
     headers: { Accept: "image/avif,image/webp,image/*,*/*;q=0.8" },
     cf: { cacheTtl: 604800, cacheEverything: true },
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(6500),
   });
   if (!upstream.ok) {
     return reply(request, env, { error: "TMDB_IMAGE_UPSTREAM_ERROR", upstreamStatus: upstream.status }, upstream.status === 404 ? 404 : 502);
