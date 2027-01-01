@@ -120,22 +120,47 @@ async function signedPlaybackUrl(env: Env, fileId: string): Promise<string | nul
 }
 
 
-async function handleTmdbImageProxy(request: Request, env: Env, url: URL): Promise<Response> {
+async function handleTmdbImageProxy(request: Request, env: Env, url: URL, ctx: ExecutionContext): Promise<Response> {
   const rawPath = url.searchParams.get("path") || "";
   const size = url.searchParams.get("size") || "w500";
   const allowedSizes = new Set(["w45", "w92", "w154", "w185", "w300", "w342", "w500", "w780", "w1280", "original", "h632"]);
-  if (!/^\/[a-zA-Z0-9_./-]+$/.test(rawPath) || rawPath.includes("..") || !allowedSizes.has(size)) {
+  if (!/^\\/[a-zA-Z0-9_./-]+$/.test(rawPath) || rawPath.includes("..") || !allowedSizes.has(size)) {
     return reply(request, env, { error: "INVALID_TMDB_IMAGE_PATH" }, 400);
   }
+
+  // Stable cache key independent of query parameter order.
+  const cacheKey = new Request(new URL("/__image-cache/" + size + rawPath, url.origin).toString(), { method: "GET" });
+  const cache = caches.default;
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const headers = cors(request, env);
+    headers.set("Content-Type", cached.headers.get("Content-Type") || "image/jpeg");
+    headers.set("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");
+    headers.set("X-Content-Type-Options", "nosniff");
+    headers.set("X-MOVEAN-Image-Cache", "HIT");
+    return new Response(cached.body, { status: 200, headers });
+  }
+
   const upstream = await fetch("https://image.tmdb.org/t/p/" + size + rawPath, {
     headers: { Accept: "image/avif,image/webp,image/*,*/*;q=0.8" },
-    cf: { cacheTtl: 86400, cacheEverything: true },
+    cf: { cacheTtl: 604800, cacheEverything: true },
+    signal: AbortSignal.timeout(12000),
   });
-  if (!upstream.ok) return reply(request, env, { error: "TMDB_IMAGE_UPSTREAM_ERROR", upstreamStatus: upstream.status }, upstream.status === 404 ? 404 : 502);
+  if (!upstream.ok) {
+    return reply(request, env, { error: "TMDB_IMAGE_UPSTREAM_ERROR", upstreamStatus: upstream.status }, upstream.status === 404 ? 404 : 502);
+  }
+
+  const cacheHeaders = new Headers();
+  cacheHeaders.set("Content-Type", upstream.headers.get("Content-Type") || "image/jpeg");
+  cacheHeaders.set("Cache-Control", "public, max-age=604800, s-maxage=604800, stale-while-revalidate=86400");
+  const cacheResponse = new Response(upstream.clone().body, { status: 200, headers: cacheHeaders });
+  ctx.waitUntil(cache.put(cacheKey, cacheResponse));
+
   const headers = cors(request, env);
-  headers.set("Content-Type", upstream.headers.get("Content-Type") || "image/jpeg");
+  headers.set("Content-Type", cacheHeaders.get("Content-Type") || "image/jpeg");
   headers.set("Cache-Control", "public, max-age=86400, s-maxage=604800, stale-while-revalidate=86400");
   headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("X-MOVEAN-Image-Cache", "MISS");
   return new Response(upstream.body, { status: 200, headers });
 }
 
@@ -367,14 +392,14 @@ async function handleImports(request: Request, env: Env): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(request, env) });
     if (url.pathname === "/api/media/health" && request.method === "GET") {
       return reply(request, env, { ok: true, service: "MOVEAN Media Finder", provider: "UFOLOAD", youtubePlayback: false });
     }
     if (url.pathname === "/api/tmdb" && request.method === "GET") return await handleTmdbProxy(request, env, url);
-    if (url.pathname === "/api/tmdb-image" && request.method === "GET") return await handleTmdbImageProxy(request, env, url);
+    if (url.pathname === "/api/tmdb-image" && request.method === "GET") return await handleTmdbImageProxy(request, env, url, ctx);
     if (!env.UFOLOAD_API_KEY) return reply(request, env, { error: "UFOLOAD_API_KEY_NOT_CONFIGURED" }, 503);
 
     try {
